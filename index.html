@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>SimpUp</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{--bg:#1d1640;--card:#2b2259;--text:#fff6e9;--muted:#b9b0e0;--hot:#ff5d8f;--sun:#ffd23f}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--text);font:16px system-ui,sans-serif;padding:calc(16px + env(safe-area-inset-top)) 16px 100px}
+header{display:flex;gap:14px;align-items:center;margin-bottom:20px}
+.ava{width:64px;height:64px;border-radius:22px;background:var(--hot) center/cover;display:grid;place-items:center;font-size:28px;font-weight:800}
+h1{font-size:22px;overflow-wrap:anywhere}small,.muted{color:var(--muted)}
+.coins{font-size:52px;font-weight:900;color:var(--sun)}
+.bar{height:10px;border-radius:9px;background:var(--card);overflow:hidden;margin:8px 0 20px}
+.bar i{display:block;height:100%;width:0;background:var(--hot);transition:width .6s}
+.row{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--card)}
+h2{font-size:17px;margin:20px 0 4px}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);padding:8px 8px calc(8px + env(safe-area-inset-bottom))}
+button{font:inherit;color:var(--text);background:none;border:0;border-radius:14px;padding:12px;cursor:pointer}
+nav button{flex:1}nav button.on,.act{background:var(--hot);color:#1d1640;font-weight:700}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<p id="status">Загрузка…</p>
+<button id="retry" class="act" hidden>Повторить</button>
+<main id="profile" hidden>
+  <header><div class="ava" id="ava"></div><div><h1 id="name"></h1><small id="user"></small></div></header>
+  <div class="coins" id="balance"></div><div class="muted">монет на балансе</div>
+  <h2 id="level"></h2><div class="bar"><i id="xp"></i></div>
+  <div class="row"><span>Сыграно игр</span><b id="games"></b></div>
+  <div class="row"><span>Побед</span><b id="wins"></b></div>
+  <h2>История</h2><div id="events"></div>
+</main>
+<main id="settings" hidden>
+  <h1>Настройки</h1>
+  <div class="row"><span>Вибрация</span><button id="vib" class="act"></button></div>
+  <div class="row"><span>Ваш ID</span><b id="tgid"></b></div>
+</main>
+<nav hidden><button data-tab="profile" class="on">Профиль</button><button data-tab="settings">Настройки</button></nav>
+<script>
+var app = window.Telegram && window.Telegram.WebApp;
+var initData = (app && app.initData) || new URLSearchParams(location.hash.slice(1)).get('tgWebAppData') || '';
+var $ = function (id) { return document.getElementById(id); };
+var vibration = true;
+if (app) { app.ready(); app.expand(); }
+
+async function call(name, data) {
+  var r = await fetch('/api/' + name, { method: 'POST', body: JSON.stringify(Object.assign({ initData: initData }, data)) });
+  var json = await r.json();
+  if (!r.ok) throw new Error(json.error);
+  return json;
+}
+function showVib() { $('vib').textContent = vibration ? 'Включена' : 'Выключена'; }
+function status(text) { $('status').hidden = !text; $('status').textContent = text; }
+
+async function load() {
+  status('Загрузка…'); $('retry').hidden = true;
+  try {
+    var data = await call('profile'), p = data.player;
+    var level = Math.floor(Math.sqrt(p.xp / 100)) + 1;
+    var from = 100 * (level - 1) * (level - 1), to = 100 * level * level;
+    $('name').textContent = p.first_name;
+    $('user').textContent = p.username ? '@' + p.username : 'без username';
+    if (p.photo_url) $('ava').style.backgroundImage = 'url(' + JSON.stringify(p.photo_url) + ')';
+    else $('ava').textContent = p.first_name.slice(0, 1);
+    $('balance').textContent = p.balance.toLocaleString('ru');
+    $('level').textContent = 'Уровень ' + level + ', опыт ' + p.xp + ' из ' + to;
+    $('xp').style.width = (p.xp - from) / (to - from) * 100 + '%';
+    $('games').textContent = p.games; $('wins').textContent = p.wins; $('tgid').textContent = p.tg_id;
+    $('events').replaceChildren.apply($('events'), data.events.map(function (e) {
+      var row = document.createElement('div'), a = document.createElement('span'), b = document.createElement('small');
+      row.className = 'row'; a.textContent = e.title;
+      b.textContent = new Date(e.created_at * 1000).toLocaleDateString('ru');
+      row.append(a, b); return row;
+    }));
+    vibration = !!p.vibration; showVib(); status('');
+    $('profile').hidden = false; document.querySelector('nav').hidden = false;
+  } catch (e) {
+    status(e.message); $('retry').hidden = false;
+  }
+}
+
+document.querySelector('nav').onclick = function (e) {
+  var tab = e.target.dataset.tab; if (!tab) return;
+  document.querySelectorAll('nav button').forEach(function (b) { b.classList.toggle('on', b.dataset.tab === tab); });
+  $('profile').hidden = tab !== 'profile'; $('settings').hidden = tab !== 'settings'; status('');
+  if (vibration && app && app.HapticFeedback) app.HapticFeedback.selectionChanged();
+};
+$('vib').onclick = async function () {
+  $('vib').disabled = true;
+  try { vibration = (await call('settings', { vibration: !vibration })).vibration; showVib(); status(''); }
+  catch (e) { status(e.message); }
+  $('vib').disabled = false;
+};
+$('retry').onclick = load;
+
+(function () {
+  var root = document.createElement('div');
+  root.style.marginTop = '20px';
+  $('settings').append(root);
+
+  function el(tag, text) {
+    var e = document.createElement(tag);
+    e.textContent = text || '';
+    e.style.cssText = 'display:block;width:100%;margin-top:8px;font-size:16px' +
+      (tag === 'button' || tag === 'input' ? ';padding:12px;border-radius:12px' : '');
+    if (tag === 'button') e.className = 'act';
+    root.append(e);
+    return e;
+  }
+  function input(hint) { var i = el('input'); i.placeholder = hint; return i; }
+  function button(text, action) {
+    var b = el('button', text);
+    b.onclick = async function () {
+      b.disabled = true;
+      try { await action(); }
+      catch (e) { status(e.message); }
+      b.disabled = false;
+    };
+  }
+
+  async function render() {
+    var info = await call('nft_info');
+    var list = info.admin ? (await call('nft_list')).items : [];
+    root.textContent = '';
+    if (info.account) {
+      el('b', 'Пополнить NFT-подарком');
+      el('div', 'Передайте подарок аккаунту @' + info.account + ' со своего аккаунта');
+      button('Открыть чат', function () {
+        var link = 'https://deltagram.lol/' + info.account;
+        if (app && app.openLink) app.openLink(link); else location.href = link;
+      });
+    }
+    if (!info.admin) return;
+    el('b', 'Цена коллекции');
+    var col = input('Название коллекции (Plush Pepe)');
+    var price = input('Монет');
+    button('Сохранить цену', async function () {
+      await call('nft_price', { collection: col.value, coins: price.value });
+      status('Цена сохранена');
+    });
+    el('b', 'NFT без цены: ' + list.length);
+    list.forEach(function (n) {
+      el('div', n.name + ', игрок ' + n.tg_id);
+      var coins = input('Сколько монет начислить');
+      button('Начислить', async function () {
+        await call('nft_credit', { id: n.id, coins: coins.value });
+        await render();
+      });
+    });
+  }
+  render().catch(function (e) { status(e.message); });
+})();
+
+(function () {
+  var names = { new: 'ждёт', sending: 'отправляется', check: 'проверяется', done: 'выполнено', rejected: 'отклонено, монеты возвращены' };
+  var root = document.createElement('div');
+  root.style.marginTop = '20px';
+  $('settings').append(root);
+
+  function el(tag, text) {
+    var e = document.createElement(tag);
+    e.textContent = text || '';
+    e.style.cssText = 'display:block;width:100%;margin-top:8px;font-size:16px' +
+      (tag === 'button' || tag === 'input' ? ';padding:12px;border-radius:12px' : '');
+    if (tag === 'button') e.className = 'act';
+    root.append(e);
+    return e;
+  }
+  function button(text, action) {
+    var b = el('button', text);
+    b.onclick = async function () {
+      b.disabled = true;
+      try { await action(); }
+      catch (e) { status(e.message); }
+      b.disabled = false;
+    };
+  }
+  async function create(data) {
+    var r = await call('wd_create', data);
+    $('balance').textContent = r.balance.toLocaleString('ru');
+    await render();
+    status('Заявка на вывод создана');
+  }
+  async function render() {
+    var info = await call('wd_info');
+    var list = info.admin ? (await call('wd_list')).items : [];
+    root.textContent = '';
+    el('b', 'Вывод звёзд');
+    el('div', '1 ⭐ = ' + info.rate + ' монет, минимум 50 ⭐');
+    var input = el('input');
+    input.placeholder = 'Сколько звёзд';
+    input.inputMode = 'numeric';
+    button('Вывести звёзды', function () { return create({ kind: 'stars', stars: input.value.trim() }); });
+    if (info.gifts.length) el('b', 'Подарки');
+    info.gifts.forEach(function (g) {
+      button(g.emoji + ' ' + g.stars + '⭐ за ' + (g.stars * info.rate).toLocaleString('ru') + ' монет', function () {
+        return create({ kind: 'gift', gift: g.id });
+      });
+    });
+    if (info.mine.length) el('b', 'Мои заявки');
+    info.mine.forEach(function (w) { el('div', '№' + w.id + ' ' + w.title + ': ' + names[w.status]); });
+    if (!info.admin) return;
+    el('b', 'Заявки игроков: ' + list.length);
+    list.forEach(function (w) {
+      el('div', '№' + w.id + ' ' + w.title + ', ' + (w.username ? '@' + w.username : 'ID ' + w.tg_id) + ', ' + names[w.status]);
+      var ok = w.kind === 'gift' && w.status === 'new' ? 'Отправить подарок №' : 'Отметить выполненной №';
+      button(ok + w.id, async function () { await call('wd_done', { id: w.id }); await render(); });
+      button('Отклонить №' + w.id, async function () { await call('wd_reject', { id: w.id }); await render(); });
+    });
+  }
+  render().catch(function (e) { status(e.message); });
+})();
+
+load();
+</script>
+</body>
+</html>
